@@ -7,16 +7,7 @@ export const eventSchema = z.object({
     .string()
     .min(1, "Event name is required")
     .max(50, "Event name must be at most 50 characters"),
-  date: z
-    .date({ error: "Event date is required" })
-    .refine(
-      (d) => {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        return d >= today;
-      },
-      { message: "Event date must be today or in the future" }
-    ),
+  date: z.date({ error: "Event date is required" }),
   majorEvent: z.boolean().optional(),
   fineTypeId: z.string().min(1, "Fine type is required"),
   timeInStart: z.string().optional(),

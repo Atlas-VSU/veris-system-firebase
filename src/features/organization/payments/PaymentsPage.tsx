@@ -117,17 +117,25 @@ export default function PaymentsPage() {
   }
 
   const handleViewReceipt = async () => {
+    const fallbackReceiptId = selectedPayment?.id
+      ? `REC-${selectedPayment.id.slice(0, 8).toUpperCase()}`
+      : "N/A";
+    const resolvedDate =
+      selectedPayment?.verifiedAt?.toDate?.()?.toLocaleString() ||
+      selectedPayment?.submittedAt?.toDate?.()?.toLocaleString() ||
+      "N/A";
+
     setReceiptData({
-      receiptId: selectedPayment?.receiptCode || "N/A",
+      receiptId: selectedPayment?.receiptCode || fallbackReceiptId,
       studentName: selectedPayment?.userName || "N/A",
       studentId: selectedPayment?.studentId || "N/A",
-      items: selectedPayment?.metadata.items?.map(d => ({ name: d.title, type: d.paymentType as "fees" | "fines", amount: d.amount })) ?? [],
+      items: selectedPayment?.metadata?.items?.map(d => ({ name: d.title, type: d.paymentType as "fees" | "fines", amount: d.amount })) ?? [],
       total: selectedPayment?.amount || 0,
-      date: selectedPayment?.verifiedAt!.toDate().toLocaleString() || "N/A",
-      verifiedByName: selectedPayment?.verifiedByName || "N/A",
+      date: resolvedDate,
+      verifiedByName: selectedPayment?.verifiedByName || "Organization Administrator",
       paymentMethod: selectedPayment?.paymentMethod || "Cash",
       AY: selected!.AY,
-      semester:selected!.semester,
+      semester: selected!.semester,
     });
     setReceiptOpen(true)
   }

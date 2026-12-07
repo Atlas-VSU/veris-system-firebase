@@ -26,11 +26,12 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { AlertCircle, CalendarIcon, Plus } from "lucide-react";
+import { AlertCircle, CalendarIcon, Info, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EventFormData, eventSchema } from "@/lib/validators";
 import { updateEvent } from "@/firebase";
+import { determineEventStatus } from "@/utils/eventStatusUtils";
 import { useForm } from "react-hook-form";
 import { Event } from "../types";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -79,6 +80,7 @@ export function EditEventDialog({
 
   const watchedName = form.watch("name") ?? "";
   const watchedNote = form.watch("note") ?? "";
+  const watchedDate = form.watch("date");
   const selectedFineTypeId = form.watch("fineTypeId");
   const isMajorEvent = form.watch("majorEvent");
 
@@ -87,9 +89,9 @@ export function EditEventDialog({
   const timeInRequired = selectedFineTypeObj?.requiresTimeIn || false;
   const timeOutRequired = selectedFineTypeObj?.requiresTimeOut || false;
 
-  // Disable past dates in calendar
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const isPastDate = Boolean(
+    watchedDate && determineEventStatus(watchedDate) === "completed"
+  );
 
   useEffect(() => {
     if (selectedEvent) {
@@ -246,7 +248,7 @@ export function EditEventDialog({
                 )}
               />
 
-              {/* Event Date — future only */}
+              {/* Event Date */}
               <FormField
                 control={form.control}
                 name="date"
@@ -279,11 +281,20 @@ export function EditEventDialog({
                           mode="single"
                           selected={field.value}
                           onSelect={field.onChange}
-                          disabled={(date) => date < today || loading}
+                          disabled={loading}
                           autoFocus
                         />
                       </PopoverContent>
                     </Popover>
+                    {isPastDate && selectedEvent.status !== "archived" && (
+                      <p className="flex items-start gap-1.5 text-xs text-muted-foreground mt-1">
+                        <Info className="h-3.5 w-3.5 mt-0.5 shrink-0 text-primary" />
+                        <span>
+                          Past date selected — this event will be marked as{" "}
+                          <span className="font-semibold text-foreground">Completed</span>.
+                        </span>
+                      </p>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}

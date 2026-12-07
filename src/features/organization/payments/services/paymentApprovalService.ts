@@ -13,7 +13,7 @@ import { rejectPaymentProof, verifyPaymentProof } from "@/firebase/payment/updat
 import { FineItem, ProofOfPayment, StudentFines } from "../../fines/types";
 import { generateReceiptId } from "../utils";
 import { getPendingPaymentHistory } from "@/firebase/payment/read/paymentHistory";
-import { getCurrentUserData, searchUserByStudentId } from "@/firebase/users";
+import { getCurrentUserData, resolvePaymentOwner } from "@/firebase/users";
 import { Member } from "../../members/types";
 import { rejectPaymentHistory, verifyPaymentHistory } from "@/firebase/payment/update/paymentHistory";
 import { markFineItemAsWaived, markFineItemsAsNotPending, markFineItemsAsPaid } from "@/firebase/fines/update/fineItemsStatus";
@@ -44,10 +44,14 @@ export const approvePaymentService = async (
     term?: Term | null,
     orgId?: string | null,
 ): Promise<{ success: boolean; receipt: ReceiptData } | undefined> => {
-    const resolvedTerm = term || await getActiveTerm();
+    const proofTerm =
+        payment.academicYear && payment.semester
+            ? ({ AY: payment.academicYear, semester: payment.semester } as Term)
+            : null;
+    const resolvedTerm = proofTerm || term || await getActiveTerm();
     const verifier = await getCurrentUserData() as unknown as Member;
 
-    const paymentOwner = await searchUserByStudentId(payment.studentId);
+    const paymentOwner = await resolvePaymentOwner(payment.studentId, payment.userId);
     if (!paymentOwner) {
         throw new Error("Payment owner not found, cannot verify payment.");
     }
@@ -123,10 +127,14 @@ export const rejectPaymentService = async (
     reason: string,
     term?: Term | null,
 ): Promise<{ success: boolean; message: string } | undefined> => {
-    const resolvedTerm = term || await getActiveTerm();
+    const proofTerm =
+        payment.academicYear && payment.semester
+            ? ({ AY: payment.academicYear, semester: payment.semester } as Term)
+            : null;
+    const resolvedTerm = proofTerm || term || await getActiveTerm();
     const verifier = await getCurrentUserData() as unknown as Member;
 
-    const paymentOwner = await searchUserByStudentId(payment.studentId);
+    const paymentOwner = await resolvePaymentOwner(payment.studentId, payment.userId);
     if (!paymentOwner) {
         throw new Error("Payment owner not found, cannot reject payment.");
     }
@@ -180,9 +188,13 @@ export const waiveFinePaymentService = async (
     item: FineItem,
     term?: Term | null,
 ): Promise<void> => {
-    const resolvedTerm = term || await getActiveTerm();
+    const fineTerm =
+        fines.academicYear && fines.semester
+            ? ({ AY: fines.academicYear, semester: fines.semester } as Term)
+            : null;
+    const resolvedTerm = fineTerm || term || await getActiveTerm();
 
-    const paymentOwner = await searchUserByStudentId(fines.studentId);
+    const paymentOwner = await resolvePaymentOwner(fines.studentId, fines.userId);
     if (!paymentOwner) {
         throw new Error("Payment owner not found, cannot waive fine.");
     }

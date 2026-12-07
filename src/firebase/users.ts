@@ -604,6 +604,54 @@ export const searchUserByStudentId = async (
   }
 };
 
+/**
+ * Resolves the student who owns a payment proof or fine record, including
+ * retired (`isDeleted === true`) students settling past-term dues.
+ *
+ * Prefers the exact `preferredUserId` recorded on the payment/fine document
+ * so clearance updates target the original user document even when multiple
+ * retired records share a Student ID or the student shifted programs before
+ * retiring. Falls back to an unfiltered `studentId` lookup (preferring a live
+ * record when both exist).
+ */
+export const resolvePaymentOwner = async (
+  studentId: string,
+  preferredUserId?: string,
+): Promise<Member | null> => {
+  try {
+    if (preferredUserId) {
+      const directSnap = await getDoc(doc(db, "users", preferredUserId));
+      if (directSnap.exists()) {
+        return {
+          id: directSnap.id,
+          ...directSnap.data(),
+        } as unknown as Member;
+      }
+    }
+
+    if (!studentId) return null;
+
+    const snapshot = await getDocs(
+      query(usersCollection, where("studentId", "==", studentId))
+    );
+
+    if (snapshot.empty) {
+      return null;
+    }
+
+    const chosen =
+      snapshot.docs.find((d) => d.data().isDeleted !== true) ?? snapshot.docs[0];
+
+    return {
+      id: chosen.id,
+      ...chosen.data(),
+    } as unknown as Member;
+  } catch (error) {
+    handleFirestoreError(error, `resolve payment owner for student ID "${studentId}"`);
+    return null;
+  }
+};
+
 const generateKeywords = (name: string): string[] => {
   if (!name) return [];
   const lowerCaseName = name.toLowerCase();

@@ -266,16 +266,6 @@ export const addEvent = async (eventData: EventFormData) => {
       return [];
     }
 
-    const currentDate = new Date();
-    currentDate.setHours(0, 0, 0, 0);
-
-    const eventDate = new Date(eventData.date);
-    eventDate.setHours(0, 0, 0, 0);
-
-    if (eventDate < currentDate) {
-      throw new Error("Cannot create an event with a date in the past");
-    }
-
     if (eventData.timeInStart && eventData.timeInEnd) {
       if (eventData.timeInStart >= eventData.timeInEnd) {
         throw new Error("Time In Start must be earlier than Time In End");
@@ -369,10 +359,13 @@ export const updateEvent = async (
 
     const eventDoc = doc(db, "events", eventId);
 
+    const computedStatus = determineEventStatus(eventData.date);
     const status =
       currentEvent?.status === "archived"
         ? "archived"
-        : determineEventStatus(eventData.date);
+        : currentEvent?.manuallyCompleted === true && computedStatus === "ongoing"
+          ? "completed"
+          : computedStatus;
 
     await updateDoc(eventDoc, {
       ...eventData,

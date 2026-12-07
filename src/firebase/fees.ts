@@ -14,6 +14,8 @@ import { cacheService, CACHE_KEYS, CACHE_DURATIONS } from "@/services/cacheServi
 import { FeeItem } from "@/features/organization/payments/types";
 import { updateFeeStats, updateFineStats } from "./stats/update/updateStats";
 import { getActiveTerm } from "./term";
+import { getOrgById } from "./organization";
+import { generateReceiptId } from "@/features/organization/payments/utils";
 
 
 export const checkFeeTitleExist = async (title: string, academicYear: string, semester: string) => {
@@ -1326,11 +1328,15 @@ export const getFee = async (feeId: string) => {
     }
 }
 
-export const approvePaymentTransaction = async (feeId: string, paymentLogId: string, userId: string, term?: Term) => {
+export const approvePaymentTransaction = async (feeId: string, paymentLogId: string, adminUserId: string, term?: Term) => {
     try {
         const feeRef = doc(db, "fees", feeId);
         const paymentLogRef = doc(feeRef, "paymentHistory", paymentLogId);
         const currentUser = await getCurrentUserData() as unknown as Member;
+        const org = currentUser?.orgId ? await getOrgById(currentUser.orgId) : null;
+        const generatedReceiptCode = generateReceiptId(org?.shortName || "ORG");
+        const verifierId = adminUserId || currentUser?.id || "";
+        const verifierName = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() || "Admin";
         const userId = await runTransaction(db, async (transaction) => {
             const feeDoc = await transaction.get(feeRef);
             const paymentLogDoc = await transaction.get(paymentLogRef);
@@ -1359,8 +1365,8 @@ export const approvePaymentTransaction = async (feeId: string, paymentLogId: str
 
             transaction.update(paymentLogRef, {
                 status: PaymentStatus.VERIFIED,
-                verifiedBy: userId,
-                verifiedByName: currentUser.firstName + " " + currentUser.lastName, 
+                verifiedBy: verifierId,
+                verifiedByName: verifierName, 
                 verifiedAt: Timestamp.now(),
                 "metadata.updatedAt": Timestamp.now(),
             });
@@ -1369,9 +1375,10 @@ export const approvePaymentTransaction = async (feeId: string, paymentLogId: str
                 const proofRef = doc(db, "proofOfPayments", paymentLogData.paymentProofId);
                 transaction.update(proofRef, {
                     status: PaymentStatus.VERIFIED,
-                    verifiedBy: userId,
-                    verifiedByName: currentUser.firstName + " " + currentUser.lastName,
+                    verifiedBy: verifierId,
+                    verifiedByName: verifierName,
                     verifiedAt: Timestamp.now(),
+                    receiptCode: generatedReceiptCode,
                     "metadata.updatedAt": Timestamp.now(),
                 });
             }

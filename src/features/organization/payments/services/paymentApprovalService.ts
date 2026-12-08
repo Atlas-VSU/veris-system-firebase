@@ -27,6 +27,7 @@ import { updateFeeStats, updateFineStats } from "@/firebase/stats/update/updateS
 import { getActiveTerm } from "@/firebase/term";
 import { getOrgById } from "@/firebase/organization";
 import { Term } from "@/constants/types";
+import { assertOnline } from "@/firebase/payment/balanceGuard";
 
 
 /**
@@ -44,6 +45,7 @@ export const approvePaymentService = async (
     term?: Term | null,
     orgId?: string | null,
 ): Promise<{ success: boolean; receipt: ReceiptData } | undefined> => {
+    assertOnline();
     const proofTerm =
         payment.academicYear && payment.semester
             ? ({ AY: payment.academicYear, semester: payment.semester } as Term)

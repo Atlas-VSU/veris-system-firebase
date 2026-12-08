@@ -19,6 +19,7 @@ import {
     rejectPaymentService,
     waiveFinePaymentService,
 } from "../services/paymentApprovalService";
+import { isAlreadySettledError, isOfflinePaymentError } from "@/firebase/payment/balanceGuard";
 
 
 export const usePaymentApproval = () => {
@@ -31,6 +32,9 @@ export const usePaymentApproval = () => {
         try {
             return await approvePaymentService(payment, selected, user?.orgId);
         } catch (error) {
+            if (isAlreadySettledError(error) || isOfflinePaymentError(error)) {
+                throw error;
+            }
             console.error("Failed payment approval.", error);
             toast.error("Failed payment approval, please contact the developer");
         }

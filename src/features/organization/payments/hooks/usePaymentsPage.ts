@@ -201,19 +201,16 @@ export function usePaymentsPage() {
     [unpaidPayments, selectedUnpaid],
   )
 
-  const selectedDues = useMemo(
-    () => {
-      if (!liveSelectedUnpaid) return []
-      const dues = [];
-      for(const [key, value] of Object.entries(liveSelectedUnpaid!.blockingItems!)) {
-        if(checkedDues.has(key)) {
-          dues.push(value);
-        }
-      }
-      return dues;
-    },
-    [liveSelectedUnpaid, checkedDues]
-  )
+  const selectedDues = useMemo(() => {
+    if (!liveSelectedUnpaid?.blockingItems) return []
+    return Object.values(liveSelectedUnpaid.blockingItems).filter(
+      (value) =>
+        value.status === "unpaid" &&
+        value.balance > 0 &&
+        !value.pendingReview &&
+        checkedDues.has(value.referenceId)
+    )
+  }, [liveSelectedUnpaid, checkedDues])
 
   const selectedTotal = useMemo(
     () => {
@@ -320,13 +317,13 @@ export function usePaymentsPage() {
   }, [])
 
   const toggleAllDues = useCallback(() => {
-    if (!liveSelectedUnpaid) return
-    let allIds: string[] = [];
-     for(const [key, value] of Object.entries(liveSelectedUnpaid!.blockingItems!)) {
-      allIds.push(value.referenceId);
-      }
-    const allChecked = allIds.every(id => checkedDues.has(id))
-    setCheckedDues(allChecked ? new Set() : new Set(allIds))
+    if (!liveSelectedUnpaid?.blockingItems) return
+    const selectableIds = Object.values(liveSelectedUnpaid.blockingItems)
+      .filter((value) => value.status === "unpaid" && value.balance > 0 && !value.pendingReview)
+      .map((value) => value.referenceId)
+    if (selectableIds.length === 0) return
+    const allChecked = selectableIds.every(id => checkedDues.has(id))
+    setCheckedDues(allChecked ? new Set() : new Set(selectableIds))
   }, [liveSelectedUnpaid, checkedDues])
 
   const handleLogPayment = useCallback(async () => {
@@ -365,7 +362,12 @@ export function usePaymentsPage() {
         referenceNumber: "",
         notes: `Manual payment for ${isFine && isFee ? "fees and fines" : isFine ? "fines" : "fees"}`,
         type: isFine && isFee ? PaymentType.BULK : isFine ? PaymentType.FINES : PaymentType.FEES,
-        referenceId: selectedDues.length > 1 && isFine && isFee ? "bulk_transaction" : isFine ? selectedDues[0].parentFineId : selectedDues[0].referenceId,
+        referenceId:
+          selectedDues.length > 1 && isFine && isFee
+            ? "bulk_transaction"
+            : isFine
+            ? selectedDues[0].parentFineId || selectedDues[0].referenceId
+            : selectedDues[0].referenceId,
       }
 
       const feeItemKeys: string[] = []
@@ -390,22 +392,25 @@ export function usePaymentsPage() {
 
       // Update local blockingItems so settled items cannot be re-selected
       const settledIds = new Set(committed.settledRefIds)
-      let fullyCleared = false
+      const hasUnpaidRemaining = Object.values(liveSelectedUnpaid.blockingItems || {}).some(
+        (value) => !settledIds.has(value.referenceId) && value.status === "unpaid" && value.balance > 0
+      )
+      const fullyCleared = !hasUnpaidRemaining
+
       setUnpaidPayments(prev => prev
         .map(r => {
           if (r.studentId !== liveSelectedUnpaid.studentId) return r
           const updatedBlocking: Record<string, BlockingItem> = {}
-          let hasUnpaidRemaining = false
+          let recordHasUnpaid = false
           for (const [key, value] of Object.entries(r.blockingItems || {})) {
             if (settledIds.has(value.referenceId)) {
               updatedBlocking[key] = { ...value, balance: 0, status: "paid", pendingReview: false }
             } else {
               updatedBlocking[key] = value
-              if (value.status === "unpaid" && value.balance > 0) hasUnpaidRemaining = true
+              if (value.status === "unpaid" && value.balance > 0) recordHasUnpaid = true
             }
           }
-          if (!hasUnpaidRemaining) {
-            fullyCleared = true
+          if (!recordHasUnpaid) {
             return null
           }
           return { ...r, blockingItems: updatedBlocking }

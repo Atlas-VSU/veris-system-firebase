@@ -14,6 +14,7 @@ import { cacheService, CACHE_KEYS } from "@/services/cacheService";
 import { getCurrentUserData } from "@/firebase/users";
 import { Member } from "@/features/organization/members/types";
 import { isActiveFineItem } from "@/features/organization/fines/utils/fineComputations";
+import { computeSettledBalance } from "@/firebase/payment/balanceGuard";
 
 // Centralized error handler
 const handleFirestoreError = (error: any, context: string) => {
@@ -57,12 +58,22 @@ export const recalculateFines = async (
     }
 
     let newPaidAmount = Number(fineData.paidAmount ?? 0);
-    if (payment != null) {
-      newPaidAmount += payment;
-      newBalance = Math.max(0, newAccumulatedAmount - newPaidAmount - Number(newWaivedAmount ?? 0));
+    if (payment != null && payment > 0) {
+      const collectibleTotal = Math.max(0, newAccumulatedAmount - Number(newWaivedAmount ?? 0));
+      const settlement = computeSettledBalance(collectibleTotal, newPaidAmount, payment);
+      if (settlement.alreadySettled) {
+        return {
+          success: false,
+          alreadyPaid: true,
+          balance: 0,
+          status: FineStatus.PAID,
+        };
+      }
+      newPaidAmount = settlement.newPaidAmount;
+      newBalance = settlement.newBalance;
       if (newBalance <= 0) {
         newStatus = FineStatus.PAID;
-      } else if (payment > 0 && newAccumulatedAmount > 0) {
+      } else if (settlement.appliedAmount > 0 && newAccumulatedAmount > 0) {
         newStatus = FineStatus.PARTIAL;
       }
     }

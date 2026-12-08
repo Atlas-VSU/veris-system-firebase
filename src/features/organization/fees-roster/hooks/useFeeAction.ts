@@ -10,6 +10,7 @@ import { getProofOfPaymentById } from "@/firebase/payment/read/proofOfPayment";
 import { useTermPeriod } from "../../term/hooks/useTermPeriod";
 import { getOrgById } from "@/firebase/organization";
 import { isAlreadySettledError, isOfflinePaymentError } from "@/firebase/payment/balanceGuard";
+import { HELPDESK_TOAST_ACTION } from "@/constants/links";
 
 export const useFeeAction = (onSuccess?: (feeId: string) => void) => {
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -115,7 +116,9 @@ export const useFeeAction = (onSuccess?: (feeId: string) => void) => {
                 setReceiptOpen(true);
                 onSuccess?.(proof.referenceId);
             } else {
-                toast.error("Proof of payment not found, please try again or contact the developer");
+                toast.error("Proof of payment not found, please try again or contact the developer", {
+                    action: HELPDESK_TOAST_ACTION,
+                });
                 throw new Error("Proof of payment not found");
             }
 
@@ -149,7 +152,9 @@ export const useFeeAction = (onSuccess?: (feeId: string) => void) => {
                 toast.success("Payment rejected successfully!");
                 onSuccess?.(proof.referenceId);
             } else {
-                toast.error("Proof of payment not found, please try again or contact the developer");
+                toast.error("Proof of payment not found, please try again or contact the developer", {
+                    action: HELPDESK_TOAST_ACTION,
+                });
                 throw new Error("Proof of payment not found");
             }
         } catch (err) {

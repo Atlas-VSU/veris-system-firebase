@@ -136,6 +136,8 @@ export default function PaymentsPage() {
       paymentMethod: selectedPayment?.paymentMethod || "Cash",
       AY: selected!.AY,
       semester: selected!.semester,
+      proofImageUrl: selectedPayment?.imageUrl || undefined,
+      referenceNo: selectedPayment?.referenceNumber || undefined,
     });
     setReceiptOpen(true)
   }

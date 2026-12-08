@@ -154,8 +154,8 @@ export default function PaymentsPage() {
         context={`${sem} Semester · A.Y. ${AY}`}
         description="Review and manage student payment submissions"
         action={
-          <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-xs">
-            <div className="flex flex-col">
+          <div className="flex w-full items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3 shadow-xs md:w-auto">
+            <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-foreground">
                   Portal Payments
@@ -272,11 +272,11 @@ export default function PaymentsPage() {
       <Card className="border-border bg-card">
         <div className="px-6 pt-6">
           <Tabs value={dataView} onValueChange={v => handleTabChange(v as "submissions" | "unpaid")}>
-            <TabsList className="grid w-full grid-cols-2 max-[510px]:h-auto max-[510px]:grid-cols-1">
-              <TabsTrigger value="submissions" className="w-full max-[510px]:justify-center">
+            <TabsList className="grid w-full grid-cols-2 max-[510px]:h-auto max-[510px]:grid-cols-1 max-[510px]:gap-1 max-[510px]:rounded-2xl">
+              <TabsTrigger value="submissions" className="w-full max-[510px]:justify-center max-[510px]:rounded-xl">
                 Payment Submissions
               </TabsTrigger>
-              <TabsTrigger value="unpaid" className="w-full max-[510px]:justify-center">
+              <TabsTrigger value="unpaid" className="w-full max-[510px]:justify-center max-[510px]:rounded-xl">
                 Log Payments Manually
               </TabsTrigger>
             </TabsList>

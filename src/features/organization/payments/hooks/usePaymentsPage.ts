@@ -48,6 +48,10 @@ export function usePaymentsPage() {
     currentOrgIdRef,
     filterStatus,
     setFilterStatus,
+    defaultStatusFilter,
+    resetFilterStatusToDefault,
+    sortOrder,
+    setSortOrder,
     stats, AY,sem,
   } = usePayments()
 
@@ -287,7 +291,7 @@ export function usePaymentsPage() {
     } finally {
       setLoading(false)
     }
-  }, [_rejectPayment])
+  }, [_rejectPayment, refetchPayments])
 
   const openReview = useCallback((payment: ProofOfPayment) => {
     setSelectedPayment(payment)
@@ -455,22 +459,29 @@ export function usePaymentsPage() {
   // ── Tab change ────────────────────────────────────────────────────────────
   const handleTabChange = useCallback((value: "submissions" | "unpaid") => {
     setDataView(value)
-    setUnpaidPage(1)
-    setSubmissionPage(1)
-    setFilterStatus("all")
-    setSearch("")
-    setUnpaidSearch("")
-  }, [])
+    if (value === "submissions") {
+      setSubmissionPage(1)
+      resetFilterStatusToDefault()
+      setSubmissionSearchInput("")
+      setSearch("")
+    } else {
+      setUnpaidPage(1)
+      setUnpaidSearchInput("")
+      setUnpaidSearch("")
+    }
+  }, [setUnpaidPage, setSubmissionPage, resetFilterStatusToDefault, setSearch, setUnpaidSearch])
 
   const refreshAll = useCallback(() => {
     refetchPayments()
     refetchUnpaids()
-   },[])
+   },[refetchPayments, refetchUnpaids])
 
   return {
     dataView, handleTabChange,
     isLoading, loading, isLoadingUnpaid,
     paymentsList, filterStatus, setFilterStatus,
+    defaultStatusFilter, resetFilterStatusToDefault,
+    sortOrder, setSortOrder,
     selectedPayment, setSelectedPayment,
     reviewOpen, setReviewOpen,
     viewMode, setViewMode,
@@ -479,7 +490,8 @@ export function usePaymentsPage() {
     unpaidSearch: unpaidSearchInput,       
     setUnpaidSearch: setUnpaidSearchInput,  
     search: submissionSearchInput,          
-    setSearch: setSubmissionSearchInput, 
+    setSearch: setSubmissionSearchInput,
+    activeSearch: search, 
     unpaidPage, setUnpaidPage,
     unpaidViewMode, setUnpaidViewMode,
     filteredUnpaid: unpaidPayments,

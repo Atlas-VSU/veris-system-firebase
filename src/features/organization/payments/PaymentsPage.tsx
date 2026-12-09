@@ -34,7 +34,9 @@ export default function PaymentsPage() {
     // tab
     dataView, handleTabChange,
     // submissions
-    search, setSearch, filterStatus, setFilterStatus,
+    search, setSearch, activeSearch, filterStatus, setFilterStatus,
+    defaultStatusFilter, resetFilterStatusToDefault,
+    sortOrder, setSortOrder,
     selectedPayment, setSelectedPayment,
     reviewOpen, setReviewOpen,
     viewMode, setViewMode,
@@ -94,9 +96,9 @@ export default function PaymentsPage() {
   }
 
   const handleSubmissionsRefresh = () => {
-    handleSearchClear()
-    setFilterStatus("all")
-    refetchPayments()
+    setSearchTerm("")
+    setSearch("")
+    refetchPayments({ resetFilters: true })
   }
 
   // Unpaid tab handlers
@@ -136,20 +138,13 @@ export default function PaymentsPage() {
       paymentMethod: selectedPayment?.paymentMethod || "Cash",
       AY: selected!.AY,
       semester: selected!.semester,
+      proofImageUrl: selectedPayment?.imageUrl || undefined,
+      referenceNo: selectedPayment?.referenceNumber || undefined,
     });
     setReceiptOpen(true)
   }
 
-  const handleRefresh = async () => {
-    setUnpaidSearch("");
-    setUnpaidPage(1);
-    setFilterStatus("all");
-    if (dataView === "submissions") {
-      await refetchPayments();
-    } else {
-      await refetchUnpaids();
-    }
-  }
+  const isSearchingSubmissions = Boolean(activeSearch.trim())
 
   return (
     <div className="flex flex-col gap-6 pb-5 lg:pb-0">
@@ -159,8 +154,8 @@ export default function PaymentsPage() {
         context={`${sem} Semester · A.Y. ${AY}`}
         description="Review and manage student payment submissions"
         action={
-          <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-xs">
-            <div className="flex flex-col">
+          <div className="flex w-full items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3 shadow-xs md:w-auto">
+            <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-foreground">
                   Portal Payments
@@ -235,10 +230,22 @@ export default function PaymentsPage() {
           onSearchCommit={handleSearchCommit}
           onSearchClear={handleSearchClear}
           statusFilter={filterStatus}
+          defaultStatusFilter={defaultStatusFilter}
           onStatusChange={(v) => {
             setFilterStatus(v)
+            if (v === "pending") setSortOrder("asc")
             setSubmissionPage(1)
           }}
+          sortOrder={sortOrder}
+          onSortOrderChange={(order) => {
+            setSortOrder(order)
+            setSubmissionPage(1)
+          }}
+          onClearAll={() => {
+            handleSearchClear()
+            resetFilterStatusToDefault()
+          }}
+          isSearching={isSearchingSubmissions}
           viewMode={viewMode}
           onViewChange={setViewMode}
           onRefresh={handleSubmissionsRefresh}
@@ -265,11 +272,11 @@ export default function PaymentsPage() {
       <Card className="border-border bg-card">
         <div className="px-6 pt-6">
           <Tabs value={dataView} onValueChange={v => handleTabChange(v as "submissions" | "unpaid")}>
-            <TabsList className="grid w-full grid-cols-2 max-[510px]:h-auto max-[510px]:grid-cols-1">
-              <TabsTrigger value="submissions" className="w-full max-[510px]:justify-center">
+            <TabsList className="grid w-full grid-cols-2 max-[510px]:h-auto max-[510px]:grid-cols-1 max-[510px]:gap-1 max-[510px]:rounded-2xl">
+              <TabsTrigger value="submissions" className="w-full max-[510px]:justify-center max-[510px]:rounded-xl">
                 Payment Submissions
               </TabsTrigger>
-              <TabsTrigger value="unpaid" className="w-full max-[510px]:justify-center">
+              <TabsTrigger value="unpaid" className="w-full max-[510px]:justify-center max-[510px]:rounded-xl">
                 Log Payments Manually
               </TabsTrigger>
             </TabsList>
@@ -287,6 +294,12 @@ export default function PaymentsPage() {
             isLoading={isLoading}
             totalCount={totalSubmissionCount}
             filterStatus={filterStatus}
+            sortOrder={sortOrder}
+            onSortOrderChange={(order) => {
+              setSortOrder(order)
+              setSubmissionPage(1)
+            }}
+            isSearching={isSearchingSubmissions}
           />
         ) : (
           <UnpaidTab

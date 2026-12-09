@@ -131,6 +131,7 @@ export function FeesRosterContent({
     viewMode,
     selectedLog,
     detailOpen,
+    isLoadingProof,
     rejectOpen,
     rejectionReason,
     manualLogOpen,
@@ -278,16 +279,16 @@ export function FeesRosterContent({
             value={dataView}
             onValueChange={(v) => handleDataView(v as any)}
           >
-            <TabsList className="grid w-full grid-cols-2 max-[510px]:h-auto max-[510px]:grid-cols-1 bg-muted p-1 rounded-full border border-border/40">
+            <TabsList className="grid w-full grid-cols-2 max-[510px]:h-auto max-[510px]:grid-cols-1 max-[510px]:gap-1 max-[510px]:rounded-2xl bg-muted p-1 rounded-full border border-border/40">
               <TabsTrigger 
                 value="submissions" 
-                className="w-full max-[510px]:justify-center rounded-full text-xs font-semibold"
+                className="w-full max-[510px]:justify-center rounded-full max-[510px]:rounded-xl text-xs font-semibold"
               >
                 Payment Submissions
               </TabsTrigger>
               <TabsTrigger 
                 value="all-students" 
-                className="w-full max-[510px]:justify-center rounded-full text-xs font-semibold"
+                className="w-full max-[510px]:justify-center rounded-full max-[510px]:rounded-xl text-xs font-semibold"
               >
                 All Students
               </TabsTrigger>
@@ -434,7 +435,18 @@ export function FeesRosterContent({
           receiptContent: (selectedLog as any)?.receiptContent || "",
           referenceNo: selectedLog?.gcashReference || "",
           typeLabel: (selectedLog as any)?.type || "",
-          reviewedBy: (selectedLog as any)?.reviewedBy || "",
+          reviewedBy:
+            selectedLog?.status !== "pending"
+              ? (selectedLog as any)?.reviewedBy ||
+                selectedLog?.verifiedByName ||
+                ""
+              : "",
+          reviewedAt:
+            selectedLog?.status !== "pending"
+              ? (selectedLog as any)?.reviewedAt?.toDate?.()?.toLocaleDateString() ||
+                selectedLog?.verifiedAt?.toDate?.()?.toLocaleDateString() ||
+                ""
+              : "",
           notes:
             (selectedLog as any)?.notes ||
             (selectedLog as any)?.metadata?.notes ||
@@ -446,11 +458,14 @@ export function FeesRosterContent({
             ? async () => await handleApprove(selectedLog!.paymentProofId!)
             : undefined
         }
-        onReject={async (reason) => {
-          if (selectedLog?.status === "pending")
-            await handleReject(selectedLog!.paymentProofId!, reason);
-        }}
+        onReject={
+          selectedLog?.status === "pending"
+            ? async (reason) =>
+                await handleReject(selectedLog!.paymentProofId!, reason)
+            : undefined
+        }
         isProcessing={isSubmitting}
+        isProofLoading={isLoadingProof}
       />
     </div>
   );

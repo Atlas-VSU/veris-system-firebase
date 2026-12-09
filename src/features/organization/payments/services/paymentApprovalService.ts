@@ -27,6 +27,7 @@ import { updateFeeStats, updateFineStats } from "@/firebase/stats/update/updateS
 import { getActiveTerm } from "@/firebase/term";
 import { getOrgById } from "@/firebase/organization";
 import { Term } from "@/constants/types";
+import { assertOnline } from "@/firebase/payment/balanceGuard";
 
 
 /**
@@ -44,6 +45,7 @@ export const approvePaymentService = async (
     term?: Term | null,
     orgId?: string | null,
 ): Promise<{ success: boolean; receipt: ReceiptData } | undefined> => {
+    assertOnline();
     const proofTerm =
         payment.academicYear && payment.semester
             ? ({ AY: payment.academicYear, semester: payment.semester } as Term)
@@ -95,8 +97,9 @@ export const approvePaymentService = async (
 
     await recalculateClearanceStatus(paymentOwner.id!, resolvedTerm);
 
-    // Invalidate proof-of-payment cache for the owner
+    // Invalidate proof-of-payment caches for the owner
     cacheService.invalidate(CACHE_KEYS.proofOfPaymentByUser(paymentOwner.id!, payment.orgId));
+    cacheService.invalidateByPrefix(`payments:proof:verified:user:${paymentOwner.id!}`);
 
     const newReceiptData: ReceiptData = {
         receiptId: receipt,
@@ -109,6 +112,8 @@ export const approvePaymentService = async (
         paymentMethod: payment.paymentMethod,
         AY: resolvedTerm!.AY,
         semester: resolvedTerm!.semester,
+        proofImageUrl: payment.imageUrl || undefined,
+        referenceNo: payment.referenceNumber || undefined,
     };
 
     return { success: true, receipt: newReceiptData };

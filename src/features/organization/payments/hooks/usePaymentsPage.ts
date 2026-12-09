@@ -1,6 +1,6 @@
 
 "use client"
-import { useState, useMemo, useEffect, useCallback } from "react"
+import { useState, useMemo, useEffect, useCallback, useRef } from "react"
 import { toast } from "sonner"
 import { ITEMS_PER_PAGE } from "../config"
 import { usePayments } from "./usePayments"
@@ -21,6 +21,7 @@ import { BlockingItem, ClearanceStatus } from "../../clearance/types"
 import { useTermPeriod } from "../../term/hooks/useTermPeriod"
 import { useAuth } from "@/hooks/useAuth"
 import { getOrgById, updateOrgPaymentAcceptance } from "@/firebase/organization"
+import { isAlreadySettledError, isOfflinePaymentError } from "@/firebase/payment/balanceGuard"
 
 export function usePaymentsPage() {
   const { user } = useAuth()
@@ -47,6 +48,10 @@ export function usePaymentsPage() {
     currentOrgIdRef,
     filterStatus,
     setFilterStatus,
+    defaultStatusFilter,
+    resetFilterStatusToDefault,
+    sortOrder,
+    setSortOrder,
     stats, AY,sem,
   } = usePayments()
 
@@ -59,6 +64,8 @@ export function usePaymentsPage() {
   const [reviewOpen, setReviewOpen] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>("table")
   const [loading, setLoading] = useState(false)
+  const isLoggingPaymentRef = useRef(false)
+  const isApprovingRef = useRef(false)
 
   // ── Unpaid ────────────────────────────────────────────────────────────────
   // const [unpaidSearch, setUnpaidSearch] = useState("")
@@ -194,19 +201,16 @@ export function usePaymentsPage() {
     [unpaidPayments, selectedUnpaid],
   )
 
-  const selectedDues = useMemo(
-    () => {
-      if (!liveSelectedUnpaid) return []
-      const dues = [];
-      for(const [key, value] of Object.entries(liveSelectedUnpaid!.blockingItems!)) {
-        if(checkedDues.has(key)) {
-          dues.push(value);
-        }
-      }
-      return dues;
-    },
-    [liveSelectedUnpaid, checkedDues]
-  )
+  const selectedDues = useMemo(() => {
+    if (!liveSelectedUnpaid?.blockingItems) return []
+    return Object.values(liveSelectedUnpaid.blockingItems).filter(
+      (value) =>
+        value.status === "unpaid" &&
+        value.balance > 0 &&
+        !value.pendingReview &&
+        checkedDues.has(value.referenceId)
+    )
+  }, [liveSelectedUnpaid, checkedDues])
 
   const selectedTotal = useMemo(
     () => {
@@ -222,28 +226,46 @@ export function usePaymentsPage() {
 
   // ── Handlers: submissions ─────────────────────────────────────────────────
   const handleApprove = useCallback(async (payment: ProofOfPayment) => {
+    if (isApprovingRef.current) return
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      toast.error("You appear to be offline. Please check your internet connection and try again.")
+      return
+    }
+    isApprovingRef.current = true
     setLoading(true)
     try {
       const result = await _approvePayment(payment)
-      setReceiptData(result?.receipt!)
+      if (!result) return
+      setReceiptData(result.receipt)
       setReceiptOpen(true)
       refetchPayments()
+      setReviewOpen(false)
       setDetailOpen(false)
+      setPaymentsList(prev => prev.map(p => p.id !== payment.id ? p : {
+        ...p,
+        status: "verified" as PaymentStatus,
+        reviewedDate: new Date().toISOString().split("T")[0],
+        reviewedBy: "Admin",
+      }))
+      setSelectedPayment(null)
       toast.success("Payment approved successfully")
     } catch (error) {
-      console.error("Error approving payment:", error)
-      toast.error("Failed to approve payment. Please try again.")
+      if (isAlreadySettledError(error)) {
+        toast.info("This payment has already been logged.")
+        setReviewOpen(false)
+        setSelectedPayment(null)
+        refetchPayments()
+      } else if (isOfflinePaymentError(error)) {
+        toast.error((error as Error).message)
+      } else {
+        console.error("Error approving payment:", error)
+        toast.error("Failed to approve payment. Please try again.")
+      }
     } finally {
+      isApprovingRef.current = false
       setLoading(false)
     }
-    setPaymentsList(prev => prev.map(p => p.id !== payment.id ? p : {
-      ...p,
-      status: "verified" as PaymentStatus,
-      reviewedDate: new Date().toISOString().split("T")[0],
-      reviewedBy: "Admin",
-    }))
-    setSelectedPayment(null)
-  }, [_approvePayment])
+  }, [_approvePayment, refetchPayments])
 
   const handleDecline = useCallback(async (payment: ProofOfPayment, reason: string) => {
     setLoading(true)
@@ -266,7 +288,7 @@ export function usePaymentsPage() {
     } finally {
       setLoading(false)
     }
-  }, [_rejectPayment])
+  }, [_rejectPayment, refetchPayments])
 
   const openReview = useCallback((payment: ProofOfPayment) => {
     setSelectedPayment(payment)
@@ -295,125 +317,176 @@ export function usePaymentsPage() {
   }, [])
 
   const toggleAllDues = useCallback(() => {
-    if (!liveSelectedUnpaid) return
-    let allIds: string[] = [];
-     for(const [key, value] of Object.entries(liveSelectedUnpaid!.blockingItems!)) {
-      allIds.push(value.referenceId);
-      }
-    const allChecked = allIds.every(id => checkedDues.has(id))
-    setCheckedDues(allChecked ? new Set() : new Set(allIds))
+    if (!liveSelectedUnpaid?.blockingItems) return
+    const selectableIds = Object.values(liveSelectedUnpaid.blockingItems)
+      .filter((value) => value.status === "unpaid" && value.balance > 0 && !value.pendingReview)
+      .map((value) => value.referenceId)
+    if (selectableIds.length === 0) return
+    const allChecked = selectableIds.every(id => checkedDues.has(id))
+    setCheckedDues(allChecked ? new Set() : new Set(selectableIds))
   }, [liveSelectedUnpaid, checkedDues])
 
   const handleLogPayment = useCallback(async () => {
+    if (isLoggingPaymentRef.current) return
     if (!liveSelectedUnpaid || selectedDues.length === 0) return
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      toast.error("You appear to be offline. Please check your internet connection and try again.")
+      return
+    }
+
+    isLoggingPaymentRef.current = true
     setLoading(true)
 
-    const org = await getOrgById(user?.orgId || "")
-    if (!org) {
-      toast.error("Organization not found")
-      setLoading(false)
-      return
-    }
+    try {
+      const org = await getOrgById(user?.orgId || "")
+      if (!org) {
+        toast.error("Organization not found")
+        return
+      }
 
-    const receiptId = generateReceiptId(org.shortName)
-    const studentName = liveSelectedUnpaid.userName;
-    let isFine = false, isFee = false, totalAmount = 0
+      const receiptId = generateReceiptId(org.shortName)
+      const studentName = liveSelectedUnpaid.userName
+      let isFine = false, isFee = false, totalAmount = 0
 
-    for (const due of selectedDues) {
-      if (due.type === "fines") isFine = true
-      if (due.type === "fees") isFee = true
-      totalAmount += due.balance
-    }
-
-    const lineItems: PaymentFormData = {
-      userName: studentName,
-      studentId: liveSelectedUnpaid.studentId,
-      amount: totalAmount,
-      paymentMethod: PaymentMethods.CASH,
-      referenceNumber: "",
-      notes: `Manual payment for ${isFine && isFee ? "fees and fines" : isFine ? "fines" : "fees"}`,
-      type: isFine && isFee ? PaymentType.BULK : isFine ? PaymentType.FINES : PaymentType.FEES,
-      referenceId: selectedDues.length > 1 && isFine &&isFee ? "bulk_transaction" : isFine? selectedDues[0].parentFineId: selectedDues[0].referenceId,
-    }
-
-    const feeItemKeys = []
-
-    if (isFee) {
       for (const due of selectedDues) {
-        if (due.type === "fees") {
-          const feeItem = await getFee(due.referenceId)
-          feeItemKeys.push(feeItem.feeItemId)
+        if (due.type === "fines") isFine = true
+        if (due.type === "fees") isFee = true
+        totalAmount += due.balance
+      }
+
+      const lineItems: PaymentFormData = {
+        userName: studentName,
+        studentId: liveSelectedUnpaid.studentId,
+        amount: totalAmount,
+        paymentMethod: PaymentMethods.CASH,
+        referenceNumber: "",
+        notes: `Manual payment for ${isFine && isFee ? "fees and fines" : isFine ? "fines" : "fees"}`,
+        type: isFine && isFee ? PaymentType.BULK : isFine ? PaymentType.FINES : PaymentType.FEES,
+        referenceId:
+          selectedDues.length > 1 && isFine && isFee
+            ? "bulk_transaction"
+            : isFine
+            ? selectedDues[0].parentFineId || selectedDues[0].referenceId
+            : selectedDues[0].referenceId,
+      }
+
+      const feeItemKeys: string[] = []
+      if (isFee) {
+        for (const due of selectedDues) {
+          if (due.type === "fees") {
+            const feeItem = await getFee(due.referenceId)
+            if (feeItem?.feeItemId) feeItemKeys.push(feeItem.feeItemId)
+          }
         }
       }
-    }
 
-    try {
-      await createBulkOfflineProofOfPayment(lineItems, receiptId, selectedDues, liveSelectedUnpaid.userId!, paymentDate, feeItemKeys, term!)
-    } catch (error) {
-      toast.error("Failed to log payment. Please try again.")
-      setLoading(false)
-      return
-    }
+      const committed = await createBulkOfflineProofOfPayment(
+        lineItems,
+        receiptId,
+        selectedDues,
+        liveSelectedUnpaid.userId!,
+        paymentDate,
+        feeItemKeys,
+        term!
+      )
 
-    // refetchPayments()
-    // refetchUnpaids()
+      // Update local blockingItems so settled items cannot be re-selected
+      const settledIds = new Set(committed.settledRefIds)
+      const hasUnpaidRemaining = Object.values(liveSelectedUnpaid.blockingItems || {}).some(
+        (value) => !settledIds.has(value.referenceId) && value.status === "unpaid" && value.balance > 0
+      )
+      const fullyCleared = !hasUnpaidRemaining
 
-    // Optimistic update — remove settled dues from local state
-    const settledIds = new Set(selectedDues.map(d => d.referenceId))
-    setUnpaidPayments(prev => prev
-      .map(r => {
-        if (r.studentId !== liveSelectedUnpaid.studentId) return r
-        const remaining:BlockingItem[] = [];
-        for (const [key, value] of Object.entries(r.blockingItems!)) {
-          if (!settledIds.has(value.referenceId)) {
-            remaining.push(value);
+      setUnpaidPayments(prev => prev
+        .map(r => {
+          if (r.studentId !== liveSelectedUnpaid.studentId) return r
+          const updatedBlocking: Record<string, BlockingItem> = {}
+          let recordHasUnpaid = false
+          for (const [key, value] of Object.entries(r.blockingItems || {})) {
+            if (settledIds.has(value.referenceId)) {
+              updatedBlocking[key] = { ...value, balance: 0, status: "paid", pendingReview: false }
+            } else {
+              updatedBlocking[key] = value
+              if (value.status === "unpaid" && value.balance > 0) recordHasUnpaid = true
+            }
           }
-         }
-        return remaining.length > 0 ? { ...r, dues: remaining } : null
+          if (!recordHasUnpaid) {
+            return null
+          }
+          return { ...r, blockingItems: updatedBlocking }
+        })
+        .filter(Boolean) as ClearanceStatus[]
+      )
+      if (fullyCleared) {
+        setTotalUnpaidCount(prev => Math.max(0, prev - 1))
+      }
+
+      setReceiptData({
+        receiptId,
+        studentName,
+        studentId: liveSelectedUnpaid.studentId,
+        items: committed.settledItems.map(d => ({
+          name: d.title,
+          type: d.paymentType as "fees" | "fines",
+          amount: d.amount,
+        })),
+        total: committed.settledTotal,
+        date: paymentDate.toDate().toLocaleString(),
+        verifiedByName: committed.verifierName,
+        paymentMethod: "Cash",
+        AY: term!.AY,
+        semester: term!.semester,
       })
-      .filter(Boolean) as ClearanceStatus[]
-    )
-    setTotalUnpaidCount(prev => prev -1 )
 
-    const currentUser = await getCurrentUserData() as unknown as Member
-    setReceiptData({
-      receiptId,
-      studentName,
-      studentId: liveSelectedUnpaid.studentId,
-      items: selectedDues.filter(d => d.balance > 0).map(d => ({ name: d.title, type: d.type as "fees" | "fines", amount: d.balance})) ?? [],
-      total: selectedTotal,
-      date: paymentDate.toDate().toLocaleString(),
-      verifiedByName: `${currentUser.firstName} ${currentUser.lastName}`,
-      paymentMethod: "Cash",
-      AY: term!.AY,
-      semester: term!.semester
-    })
-
-    setReceiptOpen(true)
-    setDetailOpen(false)
-    setLoading(false)
-    toast.success("Payment logged successfully")
-  }, [liveSelectedUnpaid, selectedDues, selectedTotal, paymentDate, setUnpaidPayments])
+      setCheckedDues(new Set())
+      setDetailOpen(false)
+      setReceiptOpen(true)
+      toast.success("Payment logged successfully")
+    } catch (error) {
+      if (isAlreadySettledError(error)) {
+        toast.info("This payment has already been logged.")
+        setCheckedDues(new Set())
+        setDetailOpen(false)
+        refetchUnpaids()
+        refetchPayments()
+      } else if (isOfflinePaymentError(error)) {
+        toast.error((error as Error).message)
+      } else {
+        console.error("Error logging payment:", error)
+        toast.error("Failed to log payment. Please try again.")
+      }
+    } finally {
+      isLoggingPaymentRef.current = false
+      setLoading(false)
+    }
+  }, [liveSelectedUnpaid, selectedDues, paymentDate, setUnpaidPayments, setTotalUnpaidCount, user?.orgId, term, refetchUnpaids, refetchPayments])
 
   // ── Tab change ────────────────────────────────────────────────────────────
   const handleTabChange = useCallback((value: "submissions" | "unpaid") => {
     setDataView(value)
-    setUnpaidPage(1)
-    setSubmissionPage(1)
-    setFilterStatus("all")
-    setSearch("")
-    setUnpaidSearch("")
-  }, [])
+    if (value === "submissions") {
+      setSubmissionPage(1)
+      resetFilterStatusToDefault()
+      setSubmissionSearchInput("")
+      setSearch("")
+    } else {
+      setUnpaidPage(1)
+      setUnpaidSearchInput("")
+      setUnpaidSearch("")
+    }
+  }, [setUnpaidPage, setSubmissionPage, resetFilterStatusToDefault, setSearch, setUnpaidSearch])
 
   const refreshAll = useCallback(() => {
     refetchPayments()
     refetchUnpaids()
-   },[])
+   },[refetchPayments, refetchUnpaids])
 
   return {
     dataView, handleTabChange,
     isLoading, loading, isLoadingUnpaid,
     paymentsList, filterStatus, setFilterStatus,
+    defaultStatusFilter, resetFilterStatusToDefault,
+    sortOrder, setSortOrder,
     selectedPayment, setSelectedPayment,
     reviewOpen, setReviewOpen,
     viewMode, setViewMode,
@@ -422,7 +495,8 @@ export function usePaymentsPage() {
     unpaidSearch: unpaidSearchInput,       
     setUnpaidSearch: setUnpaidSearchInput,  
     search: submissionSearchInput,          
-    setSearch: setSubmissionSearchInput, 
+    setSearch: setSubmissionSearchInput,
+    activeSearch: search, 
     unpaidPage, setUnpaidPage,
     unpaidViewMode, setUnpaidViewMode,
     filteredUnpaid: unpaidPayments,

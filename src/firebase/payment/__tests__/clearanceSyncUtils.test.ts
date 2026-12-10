@@ -7,6 +7,10 @@ import {
   normalizeSemester,
   resolveAuthoritativeTerm,
 } from "../clearanceSyncUtils";
+import {
+  deriveClearanceStatusFromBlockingItems,
+  isValidBlockingItem,
+} from "@/features/organization/fines/utils/fineComputations";
 
 describe("normalizeSemester", () => {
   it("strips trailing Semester suffix case-insensitively", () => {
@@ -227,6 +231,83 @@ describe("buildAtomicClearancePatch", () => {
     assert.equal(patch["blockingItems.itemA.pendingReview"], false);
     assert.equal(patch.status, "not_cleared");
     assert.equal(patch.clearanceDate, null);
+  });
+
+  it("transitions to cleared when final valid required item is paid despite legacy malformed stub", () => {
+    const clearance = {
+      status: "not_cleared",
+      clearanceDate: null,
+      blockingItems: {
+        untypedMock: {
+          title: "Absence — general assembly",
+          balance: 100,
+          status: "unpaid",
+          isRequiredForClearance: true,
+        },
+        stubOnlyBalance: {
+          balance: 50,
+          status: "unpaid",
+          isRequiredForClearance: true,
+        },
+        realFee: {
+          type: "fees",
+          referenceId: "realFee",
+          title: "Membership Fee",
+          balance: 50,
+          status: "unpaid",
+          pendingReview: false,
+          isRequiredForClearance: true,
+        },
+      },
+    };
+
+    const patch = buildAtomicClearancePatch(
+      clearance,
+      { realFee: { balance: 0, status: "paid", pendingReview: false } },
+      now
+    );
+
+    assert.ok(patch);
+    assert.equal(patch["blockingItems.realFee.status"], "paid");
+    assert.equal(patch.status, "cleared");
+    assert.equal(patch.clearanceDate, now);
+  });
+});
+
+describe("isValidBlockingItem & deriveClearanceStatusFromBlockingItems", () => {
+  it("rejects missing or whitespace-only titles and invalid types", () => {
+    assert.equal(isValidBlockingItem(null), false);
+    assert.equal(isValidBlockingItem({ type: "fees", title: "   " }), false);
+    assert.equal(isValidBlockingItem({ type: "other", title: "Fee" }), false);
+    assert.equal(isValidBlockingItem({ title: "No type" }), false);
+    assert.equal(isValidBlockingItem({ type: "fees", title: "Membership Fee" }), true);
+    assert.equal(isValidBlockingItem({ type: "fines", title: "General Assembly" }), true);
+  });
+
+  it("ignores malformed or untyped blockingItems when deriving clearance status", () => {
+    const status = deriveClearanceStatusFromBlockingItems({
+      untypedUnpaid: {
+        title: "Legacy mock fine",
+        balance: 100,
+        status: "unpaid",
+        isRequiredForClearance: true,
+      },
+      stubUnpaid: {
+        balance: 50,
+        status: "unpaid",
+        isRequiredForClearance: true,
+      },
+      paidFee: {
+        type: "fees",
+        title: "Membership Fee",
+        balance: 0,
+        status: "paid",
+        pendingReview: false,
+        isRequiredForClearance: true,
+      },
+    });
+
+    assert.equal(status, "cleared");
   });
 });
 

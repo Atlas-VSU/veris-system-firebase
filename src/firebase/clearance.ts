@@ -6,7 +6,7 @@ import { Fee, FeeWithPaymentHistory, PaymentMethod } from "@/features/organizati
 import { getFineByStudentId } from "./fines/read/fines";
 import { PaymentType, Term } from "@/constants/types";
 import { toast } from "sonner";
-import { getProofOfPaymentByUserId } from "./payment/read/proofOfPayment";
+import { getPendingProofOfPaymentsByUserId } from "./payment/read/proofOfPayment";
 import { cacheService, CACHE_KEYS, CACHE_DURATIONS } from "@/services/cacheService";
 import { approvePaymentService, rejectPaymentService } from "@/features/organization/payments/services/paymentApprovalService";
 import { updateStudentStats } from "./stats/update/updateStats";
@@ -16,6 +16,8 @@ import { Member } from "@/features/organization/members/types";
 import { UserData } from "@/hooks/useAuth";
 import { getOrgById } from "./organization";
 import { resolveAuthoritativeTerm } from "./payment/clearanceSyncUtils";
+import { deriveClearanceStatusFromBlockingItems } from "@/features/organization/fines/utils/fineComputations";
+import type { ProofOfPayment } from "@/features/organization/fines/types";
 
 export interface PaymentCacheInvalidationTarget {
   orgId?: string | null;
@@ -478,19 +480,7 @@ export const recalculateClearanceStatus = async (
 
   if (!clearance) return;
 
-  let status: 'cleared' | 'pending' | 'not_cleared' = 'cleared';
-  const items = Object.values(clearance.blockingItems || {});
-
-  const hasUnpaidRequiredItems = items.some(item =>
-    (item.status === 'unpaid' || item.balance > 0) && item.isRequiredForClearance
-  );
-
-  if (hasUnpaidRequiredItems) {
-    const hasPendingReview = items.some(item =>
-      (item.status === 'unpaid' || item.balance > 0) && item.isRequiredForClearance && item.pendingReview
-    );
-    status = hasPendingReview ? 'pending' : 'not_cleared';
-  }
+  const status = deriveClearanceStatusFromBlockingItems(clearance.blockingItems);
 
   const now = serverTimestamp();
   await updateDoc(clearanceRef, {
@@ -617,17 +607,38 @@ export const addStudentWithClearance = async (studentId: string, studentData: an
   }
 };
 
+const selectMatchingPendingProof = (
+  pendingProofs: ProofOfPayment[] | null,
+  referenceIds?: string[]
+): ProofOfPayment | null => {
+  if (!pendingProofs?.length) return null;
+  if (referenceIds?.length) {
+    const targetSet = new Set(referenceIds);
+    const matched = pendingProofs.find(
+      (proof) =>
+        proof.metadata?.items?.some(
+          (item) => targetSet.has(item.refId) || targetSet.has(item.parentFineId)
+        ) || targetSet.has(proof.referenceId)
+    );
+    if (matched) return matched;
+  }
+  return pendingProofs[0];
+};
+
 export const approvePaymentClearanceUpdate = async (
   userId: string,
   studentData?: { firstName: string; lastName: string; studentId: string; orgId: string },
+  term?: Term | null,
+  referenceIds?: string[],
 ) => {
-  const proof = await getProofOfPaymentByUserId(userId, studentData?.orgId);
+  const pendingProofs = await getPendingProofOfPaymentsByUserId(userId, studentData?.orgId, term);
+  const proof = selectMatchingPendingProof(pendingProofs, referenceIds);
   if (!proof) {
     toast.error("No pending payment found for this clearance. Please refresh and try again.");
     return;
   }
   // Delegate to the pure service — no React hooks involved.
-  const result = await approvePaymentService(proof, null, studentData?.orgId);
+  const result = await approvePaymentService(proof, term ?? null, studentData?.orgId);
   toast.success("Payment clearance update approved successfully!");
   return result;
   //   console.log("Approving payment clearance update for items:------------", itemsToUpdate);
@@ -709,14 +720,17 @@ export const rejectPaymentClearanceUpdate = async (
   userId: string,
   reason: string,
   studentData?: { firstName: string; lastName: string; studentId: string; orgId: string },
+  term?: Term | null,
+  referenceIds?: string[],
 ) => {
-  const proof = await getProofOfPaymentByUserId(userId, studentData?.orgId);
+  const pendingProofs = await getPendingProofOfPaymentsByUserId(userId, studentData?.orgId, term);
+  const proof = selectMatchingPendingProof(pendingProofs, referenceIds);
   if (!proof) {
     toast.error("No pending payment found for this clearance. Please refresh and try again.");
     return;
   }
   // Delegate to the pure service — no React hooks involved.
-  const result = await rejectPaymentService(proof, reason);
+  const result = await rejectPaymentService(proof, reason, term ?? null);
   toast.success("Payment was successfully rejected!");
   return result;
 

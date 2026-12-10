@@ -20,6 +20,7 @@ import { set } from "zod"
 import { cacheService, CACHE_KEYS } from "@/services/cacheService"
 import { useTermPeriod } from "../../term/hooks/useTermPeriod"
 import { isAlreadySettledError, isOfflinePaymentError } from "@/firebase/payment/balanceGuard"
+import { deriveClearanceStatusFromBlockingItems } from "@/features/organization/fines/utils/fineComputations"
 
 
 export function useClearanceActions(
@@ -92,6 +93,8 @@ export function useClearanceActions(
         const result = await approvePaymentClearanceUpdate(
           clearance.userId || clearanceId,
           studentData,
+          clearanceTerm,
+          referenceIds,
         )
         setReceiptData(result?.receipt!);
         setReceiptOpen(true);
@@ -105,7 +108,9 @@ export function useClearanceActions(
         await rejectPaymentClearanceUpdate(
           clearance.userId || clearanceId,
           options.rejectionReason,
-          studentData
+          studentData,
+          clearanceTerm,
+          referenceIds,
         )
         invalidatePaymentAndClearanceCaches({
           orgId: clearance.orgId,
@@ -154,6 +159,9 @@ export function useClearanceActions(
           // Create a NEW item object to ensure reference change triggers re-render
           const newItem = { ...item }
           newItem.status = newStatus === "paid" ? "paid" : "unpaid"
+          if (newStatus === "paid") {
+            newItem.balance = 0
+          }
           newItem.pendingReview = false
           
           if (newStatus === "unpaid" && options?.rejectionReason) {
@@ -186,9 +194,7 @@ export function useClearanceActions(
           updatedBlocking[refId] = newItem
         })
         
-        const overallStatus = Object.values(updatedBlocking).some(
-          i => (i.status === "unpaid") && i.isRequiredForClearance
-        ) ? "not_cleared" : "cleared"
+        const overallStatus = deriveClearanceStatusFromBlockingItems(updatedBlocking)
         
         return { ...cl, blockingItems: updatedBlocking, status: overallStatus }
       }))

@@ -3,6 +3,7 @@ import { db } from "@/firebase/firebase.config";
 import { collection, doc, getCountFromServer, getDoc, getDocs, limit, orderBy, query, QueryConstraint, startAfter, where } from "firebase/firestore";
 import { cacheService, CACHE_KEYS, CACHE_DURATIONS } from "@/services/cacheService";
 import { getActiveTerm } from "@/firebase/term";
+import { resolveAuthoritativeTerm } from "@/firebase/payment/clearanceSyncUtils";
 
 
 export const getProofOfPaymentById = async (proofOfPaymentId: string) => {
@@ -141,7 +142,8 @@ export const getPendingProofOfPaymentsByUserId = async (
     orgId?: string,
     selectedTerm?: { AY: string; semester: string } | null
 ) => {
-    const term = selectedTerm || await getActiveTerm();
+    const fallbackTerm = selectedTerm ? null : await getActiveTerm();
+    const term = resolveAuthoritativeTerm(selectedTerm, fallbackTerm);
     if (!term) return null;
     const termKey = `${term.AY}-${term.semester}`;
 

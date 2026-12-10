@@ -37,6 +37,22 @@ interface FineApprovalGroup {
     term: { AY: string; semester: string } | null;
 }
 
+const resolveFeeHistoryIds = async (
+    feeId: string,
+    proofId?: string,
+    itemHistoryId?: string
+): Promise<string[]> => {
+    const historyIds = new Set<string>();
+    if (itemHistoryId) historyIds.add(itemHistoryId);
+    if (proofId) {
+        const matchingHistories = await getPaymentHistoriesByProofId(feeId, "fees", proofId);
+        for (const hist of matchingHistories) {
+            if (hist.id) historyIds.add(hist.id);
+        }
+    }
+    return Array.from(historyIds);
+};
+
 const groupFineItemsByParent = (
     items: NonNullable<ProofOfPayment["metadata"]["items"]>,
     fallbackTerm: { AY: string; semester: string } | null
@@ -101,22 +117,18 @@ export const approvePaymentService = async (
     for (const item of items) {
         if (item.paymentType === "fees") {
             const itemTerm = resolveAuthoritativeTerm(item, resolvedTerm);
-            const feeHistories = item.historyId
-                ? [item.historyId]
-                : (await getPaymentHistoriesByProofId(item.refId, "fees", payment.id!)).map((h) => h.id);
-            if (feeHistories.length > 0) {
-                await verifyPaymentHistory(
-                    feeHistories[0],
-                    verifier,
-                    "fees",
-                    item.refId,
-                    item.amount,
-                    null,
-                    undefined,
-                    itemTerm,
-                    feeHistories.slice(1)
-                );
-            }
+            const feeHistories = await resolveFeeHistoryIds(item.refId, payment.id, item.historyId);
+            await verifyPaymentHistory(
+                feeHistories[0] ?? "",
+                verifier,
+                "fees",
+                item.refId,
+                item.amount,
+                null,
+                undefined,
+                itemTerm,
+                feeHistories.slice(1)
+            );
             if (itemTerm) {
                 await updateFeeStats(`${itemTerm.AY}-${itemTerm.semester}-${resolvedOrgId}`, 0, item.amount);
             }
@@ -174,8 +186,8 @@ export const approvePaymentService = async (
         date: Timestamp.now().toDate().toLocaleString(),
         verifiedByName: `${verifier.firstName} ${verifier.lastName}`,
         paymentMethod: payment.paymentMethod,
-        AY: resolvedTerm!.AY,
-        semester: resolvedTerm!.semester,
+        AY: resolvedTerm?.AY ?? "",
+        semester: resolvedTerm?.semester ?? "",
         proofImageUrl: payment.imageUrl || undefined,
         referenceNo: payment.referenceNumber || undefined,
     };
@@ -218,21 +230,17 @@ export const rejectPaymentService = async (
     for (const item of items) {
         if (item.paymentType === "fees") {
             const itemTerm = resolveAuthoritativeTerm(item, resolvedTerm);
-            const feeHistories = item.historyId
-                ? [item.historyId]
-                : (await getPaymentHistoriesByProofId(item.refId, "fees", payment.id!)).map((h) => h.id);
-            if (feeHistories.length > 0) {
-                await rejectPaymentHistory(
-                    feeHistories[0],
-                    verifier,
-                    "fees",
-                    item.refId,
-                    [],
-                    reason,
-                    itemTerm,
-                    feeHistories.slice(1)
-                );
-            }
+            const feeHistories = await resolveFeeHistoryIds(item.refId, payment.id, item.historyId);
+            await rejectPaymentHistory(
+                feeHistories[0] ?? "",
+                verifier,
+                "fees",
+                item.refId,
+                [],
+                reason,
+                itemTerm,
+                feeHistories.slice(1)
+            );
             await recalculateFees(item.refId, 0);
             processedFeeIds.push(item.refId);
         }

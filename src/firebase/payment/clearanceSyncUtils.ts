@@ -1,6 +1,9 @@
 import type { Timestamp } from "firebase/firestore";
 import type { BlockingItem } from "@/features/organization/clearance/types";
-import { deriveClearanceStatusFromBlockingItems } from "@/features/organization/fines/utils/fineComputations";
+import {
+  deriveClearanceStatusFromBlockingItems,
+  isValidBlockingItem,
+} from "@/features/organization/fines/utils/fineComputations";
 
 export interface TermKey {
   AY: string;
@@ -30,9 +33,7 @@ export function getValidBlockingItems(
   if (!blockingItems) return [];
   const valid: NormalizedBlockingItem[] = [];
   for (const [key, item] of Object.entries(blockingItems)) {
-    if (!item || typeof item !== "object") continue;
-    if (item.type !== "fees" && item.type !== "fines") continue;
-    if (!item.title) continue;
+    if (!isValidBlockingItem(item)) continue;
     valid.push({
       ...item,
       key,

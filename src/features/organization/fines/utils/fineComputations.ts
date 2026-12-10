@@ -1,7 +1,7 @@
 import { FineStatus } from "@/constants/status";
 import { PaymentType } from "@/constants/types";
 import { Timestamp } from "firebase/firestore";
-import { FineItem, StudentFines } from "../types";
+import type { FineItem, StudentFines } from "../types";
 
 export function computeTotalPaid(record: FineItem[]) {
   let paidAmount = 0;
@@ -102,18 +102,40 @@ export function determineFineStatus({
   return FineStatus.PAID;
 }
 
+export function isValidBlockingItem(
+  item: unknown
+): item is {
+  type: PaymentType.FEES | PaymentType.FINES | "fees" | "fines";
+  title: string;
+  status?: string;
+  balance?: number;
+  isRequiredForClearance?: boolean;
+  pendingReview?: boolean;
+} {
+  if (!item || typeof item !== "object") return false;
+  const candidate = item as { type?: unknown; title?: unknown };
+  if (candidate.type !== PaymentType.FEES && candidate.type !== PaymentType.FINES) {
+    return false;
+  }
+  if (typeof candidate.title !== "string" || !candidate.title.trim()) {
+    return false;
+  }
+  return true;
+}
+
 export function deriveClearanceStatusFromBlockingItems(
   blockingItems: Record<string, {
+    type?: string;
+    title?: string;
     status?: string;
     balance?: number;
     isRequiredForClearance?: boolean;
     pendingReview?: boolean;
   }> | null | undefined
 ): "cleared" | "pending" | "not_cleared" {
-  const items = Object.values(blockingItems ?? {});
+  const items = Object.values(blockingItems ?? {}).filter(isValidBlockingItem);
   const unpaidRequired = items.filter(
     (item) =>
-      item &&
       item.isRequiredForClearance &&
       (item.status === "unpaid" || Number(item.balance ?? 0) > 0)
   );

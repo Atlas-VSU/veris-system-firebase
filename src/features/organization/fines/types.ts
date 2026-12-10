@@ -5,45 +5,58 @@ import type {
 } from "@/features/organization/shared/types";
 
 export type FineType = {
-    id?: string;
-    orgId?: string;
-    name: string;
-    description: string;
-    defaultAmount: number;
-    requiresTimeIn: boolean;
-    requiresTimeOut?: boolean;
-    majorEventsOnly: boolean;
-    isActive: boolean;
-}
+  id?: string;
+  orgId?: string;
+  name: string;
+  description: string;
+  defaultAmount: number;
+  requiresTimeIn: boolean;
+  requiresTimeOut?: boolean;
+  majorEventsOnly: boolean;
+  isActive: boolean;
+};
 
 export type ProofOfPayment = {
-    id?: string;
-    orgId: string;
-    userId?: string;
-    userName: string;
-    studentId: string;
-    paymentType: string;
-    paymentHistoryId?: string;
-    paymentMethod: string;
-    referenceId: string;
-    senderNumber: string;
-    referenceNumber: string;
-    amount: number;
-    imageUrl: string;
-    status: string;
-    submittedAt: Timestamp;
-    verifiedBy?: string;
-    verifiedByName?: string;
-    verifiedAt?: Timestamp;
-    rejectionReason?: string;
-    receiptCode?: string;
-    notes?: string;
-    metadata: { items?: { amount: number, title: string, parentFineId: string, paymentType: string, refId: string, historyId?: string }[], semester?: string, academicYear?: string },
-                refundables?: { amount: number, title: string }[];
-    isArchived: boolean;
-    academicYear?: string;
+  id?: string;
+  orgId: string;
+  userId?: string;
+  userName: string;
+  studentId: string;
+  paymentType: string;
+  paymentHistoryId?: string;
+  paymentMethod: string;
+  referenceId: string;
+  senderNumber: string;
+  referenceNumber: string;
+  amount: number;
+  imageUrl: string;
+  status: string;
+  submittedAt: Timestamp;
+  verifiedBy?: string;
+  verifiedByName?: string;
+  verifiedAt?: Timestamp;
+  rejectionReason?: string;
+  receiptCode?: string;
+  notes?: string;
+  metadata: {
+    items?: {
+      amount: number;
+      title: string;
+      parentFineId: string;
+      paymentType: string;
+      refId: string;
+      historyId?: string;
+      academicYear?: string;
+      semester?: string;
+    }[];
     semester?: string;
-}
+    academicYear?: string;
+  };
+  refundables?: { amount: number; title: string }[];
+  isArchived: boolean;
+  academicYear?: string;
+  semester?: string;
+};
 
 export type FinesPaymentLog = {
   id: string;
@@ -62,36 +75,36 @@ export type FinesPaymentLog = {
   metadata: {
     createdAt: Timestamp;
   };
-}
+};
 
 export type StudentFines = {
-    id?: string;
-    orgId: string;
-    userId: string;
-    userName: string;
-    studentId: string;
-    academicYear: string;
-    semester: string;
-    accumulatedAmount: number;
-    paidAmount: number;
-    balance: number;
-    status: string;
-    fineItemsCount: number;
-    reason: string | null;
-    firstFineIssuedAt: Timestamp | null;
-    lastFineIssuedAt: Timestamp | null;
-    dueDate: Timestamp |null;
-    waivedAmount: number | null;
-    waivedBy: string | null,
-    waivedReason:string | null,
-    waivedAt: Timestamp | null,
-    remarks: string | null,
-    metadata?: {
-        createdAt: Timestamp;
-        updatedAt: Timestamp;
-        isArchived: boolean;
-    };
-}
+  id?: string;
+  orgId: string;
+  userId: string;
+  userName: string;
+  studentId: string;
+  academicYear: string;
+  semester: string;
+  accumulatedAmount: number;
+  paidAmount: number;
+  balance: number;
+  status: string;
+  fineItemsCount: number;
+  reason: string | null;
+  firstFineIssuedAt: Timestamp | null;
+  lastFineIssuedAt: Timestamp | null;
+  dueDate: Timestamp | null;
+  waivedAmount: number | null;
+  waivedBy: string | null;
+  waivedReason: string | null;
+  waivedAt: Timestamp | null;
+  remarks: string | null;
+  metadata?: {
+    createdAt: Timestamp;
+    updatedAt: Timestamp;
+    isArchived: boolean;
+  };
+};
 
 export type FineItem = {
   id: string;
@@ -129,10 +142,16 @@ export type FineItem = {
     updatedAt?: Timestamp;
     isArchived?: boolean;
   };
-}
+};
 
 // Add "clearance" to your phase type
-export type FineGenerationPhase = "preflight" | "absent" | "partial" | "clearance" | "done" | "error"
+export type FineGenerationPhase =
+  | "preflight"
+  | "absent"
+  | "partial"
+  | "clearance"
+  | "done"
+  | "error";
 
 export type FineGenerationProgress = {
   phase: FineGenerationPhase;
@@ -163,7 +182,6 @@ export type FineGenerationResult = {
 // Convenience alias so callers don't have to type the full signature
 export type OnFineProgress = (update: FineGenerationProgress) => void;
 
-
 /**
  * Aliases of the shared seeding vocabulary, kept so existing imports across the
  * fines feature keep working. The shape is declared once in
@@ -180,4 +198,9 @@ export type BulkFinesResult = {
   failedAtBatch: number | null; // null = no failure
 };
 
-export type StudentFineStatus = "unpaid" | "partial" | "paid" | "pending" | "waived";
+export type StudentFineStatus =
+  | "unpaid"
+  | "partial"
+  | "paid"
+  | "pending"
+  | "waived";

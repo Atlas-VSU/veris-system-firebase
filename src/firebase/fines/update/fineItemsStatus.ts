@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   query,
+  runTransaction,
   Timestamp,
   updateDoc,
   where,
@@ -15,12 +16,16 @@ import { getCurrentUserData } from "@/firebase/users";
 import { Member } from "@/features/organization/members/types";
 import { FineItem, StudentFines } from "@/features/organization/fines/types";
 import { recalculateFines } from "./recalculate";
-import { buildClearanceId } from "@/firebase/clearance";
-import { getActiveTerm } from "@/firebase/term";
 import {
-  deriveClearanceStatusFromBlockingItems,
-  isActiveFineItem,
-} from "@/features/organization/fines/utils/fineComputations";
+  buildClearanceId,
+  invalidatePaymentAndClearanceCaches,
+} from "@/firebase/clearance";
+import { getActiveTerm } from "@/firebase/term";
+import { isActiveFineItem } from "@/features/organization/fines/utils/fineComputations";
+import {
+  buildAtomicClearancePatch,
+  resolveAuthoritativeTerm,
+} from "@/firebase/payment/clearanceSyncUtils";
 
 const invalidateFineCaches = (fineId: string) => {
   cacheService.invalidate(CACHE_KEYS.fineDoc(fineId));
@@ -115,40 +120,44 @@ export const markFineItemAsWaived = async (
     const fineSnap = await getDoc(fineRef);
     if (fineSnap.exists()) {
       const fineData = fineSnap.data() as StudentFines;
-      const activeTerm = term || (await getActiveTerm());
+      const fallbackTerm = term || (await getActiveTerm());
+      const activeTerm = resolveAuthoritativeTerm(fineData, fallbackTerm);
+      const resolvedOrgId = fineData.orgId || currUser.orgId;
 
-      if (activeTerm && fineData.userId && currUser.orgId) {
+      if (activeTerm && fineData.userId && resolvedOrgId) {
         const id = buildClearanceId(
           fineData.userId,
-          currUser.orgId,
+          resolvedOrgId,
           Number(currUser.accessLevel ?? 0),
           activeTerm
         );
         const clearanceRef = doc(db, "clearanceStatus", id);
-        const clearanceSnap = await getDoc(clearanceRef);
 
-        if (clearanceSnap.exists()) {
-          const clearanceData = clearanceSnap.data();
-          const existingBlocking = { ...(clearanceData.blockingItems ?? {}) };
-          if (existingBlocking[fineItem.id]) {
-            existingBlocking[fineItem.id] = {
-              ...existingBlocking[fineItem.id],
-              balance: 0,
-              status: "paid",
-              pendingReview: false,
-            };
+        await runTransaction(db, async (tx) => {
+          const clearanceSnap = await tx.get(clearanceRef);
+          if (!clearanceSnap.exists()) return;
+          const atomicPatch = buildAtomicClearancePatch(
+            clearanceSnap.data(),
+            {
+              [fineItem.id]: {
+                balance: 0,
+                status: "paid",
+                pendingReview: false,
+              },
+            },
+            now
+          );
+          if (atomicPatch) {
+            tx.update(clearanceRef, atomicPatch);
           }
-          const nextClearanceStatus = deriveClearanceStatusFromBlockingItems(existingBlocking);
+        });
 
-          await updateDoc(clearanceRef, {
-            [`blockingItems.${fineItem.id}.balance`]: 0,
-            [`blockingItems.${fineItem.id}.status`]: "paid",
-            [`blockingItems.${fineItem.id}.pendingReview`]: false,
-            status: nextClearanceStatus,
-            clearanceDate: nextClearanceStatus === "cleared" ? now : null,
-            updatedAt: now,
-          });
-        }
+        invalidatePaymentAndClearanceCaches({
+          orgId: resolvedOrgId,
+          userId: fineData.userId,
+          clearanceId: id,
+          fineIds: [fineId],
+        });
       }
     }
 

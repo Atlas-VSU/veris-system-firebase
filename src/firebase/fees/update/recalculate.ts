@@ -34,6 +34,9 @@ export const recalculateFees = async (feeId: string, payment?: number | null) =>
                     balance: 0,
                     status: "paid",
                     userId: feeData.userId,
+                    orgId: feeData.orgId,
+                    academicYear: feeData.academicYear,
+                    semester: feeData.semester,
                 };
             }
             newPaidAmount = settlement.newPaidAmount;
@@ -72,7 +75,10 @@ export const recalculateFees = async (feeId: string, payment?: number | null) =>
             success: true, 
             balance: newBalance, 
             status: newStatus,
-            userId: feeData.userId
+            userId: feeData.userId,
+            orgId: feeData.orgId,
+            academicYear: feeData.academicYear,
+            semester: feeData.semester,
         };
 
     } catch (error) {

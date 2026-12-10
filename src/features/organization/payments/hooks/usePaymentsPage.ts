@@ -381,6 +381,15 @@ export function usePaymentsPage() {
         }
       }
 
+      const recordTerm =
+        liveSelectedUnpaid.academicYear && liveSelectedUnpaid.semester
+          ? ({
+              ...(term || {}),
+              AY: liveSelectedUnpaid.academicYear,
+              semester: liveSelectedUnpaid.semester,
+            } as NonNullable<typeof term>)
+          : term!
+
       const committed = await createBulkOfflineProofOfPayment(
         lineItems,
         receiptId,
@@ -388,7 +397,8 @@ export function usePaymentsPage() {
         liveSelectedUnpaid.userId!,
         paymentDate,
         feeItemKeys,
-        term!
+        recordTerm,
+        liveSelectedUnpaid.id
       )
 
       // Update local blockingItems so settled items cannot be re-selected
@@ -442,6 +452,10 @@ export function usePaymentsPage() {
       setCheckedDues(new Set())
       setDetailOpen(false)
       setReceiptOpen(true)
+      // Refresh Payment Submissions, Unpaid list, and aggregate stats so the
+      // newly logged manual payment immediately reflects across all Payments views.
+      refetchPayments()
+      refetchUnpaids()
       toast.success("Payment logged successfully")
     } catch (error) {
       if (isAlreadySettledError(error)) {

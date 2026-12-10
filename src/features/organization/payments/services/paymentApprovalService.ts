@@ -12,33 +12,55 @@
 import { rejectPaymentProof, verifyPaymentProof } from "@/firebase/payment/update/proofOfPayment";
 import { FineItem, ProofOfPayment, StudentFines } from "../../fines/types";
 import { generateReceiptId } from "../utils";
-import { getPendingPaymentHistory } from "@/firebase/payment/read/paymentHistory";
+import { getPaymentHistoriesByProofId } from "@/firebase/payment/read/paymentHistory";
 import { getCurrentUserData, resolvePaymentOwner } from "@/firebase/users";
 import { Member } from "../../members/types";
 import { rejectPaymentHistory, verifyPaymentHistory } from "@/firebase/payment/update/paymentHistory";
 import { markFineItemAsWaived, markFineItemsAsNotPending, markFineItemsAsPaid } from "@/firebase/fines/update/fineItemsStatus";
 import { ReceiptData } from "@/components/organization/receipt/PaymentReceiptDialog";
 import { Timestamp } from "firebase/firestore";
-import { recalculateClearanceStatus } from "@/firebase";
+import { invalidatePaymentAndClearanceCaches } from "@/firebase/clearance";
 import { recalculateFines } from "@/firebase/fines/update/recalculate";
 import { recalculateFees } from "@/firebase/fees/update/recalculate";
-import { cacheService, CACHE_KEYS } from "@/services/cacheService";
 import { updateFeeStats, updateFineStats } from "@/firebase/stats/update/updateStats";
 import { getActiveTerm } from "@/firebase/term";
 import { getOrgById } from "@/firebase/organization";
 import { Term } from "@/constants/types";
 import { assertOnline } from "@/firebase/payment/balanceGuard";
+import { resolveAuthoritativeTerm } from "@/firebase/payment/clearanceSyncUtils";
 
+interface FineApprovalGroup {
+    parentFineId: string;
+    fineItemIds: string[];
+    historyIds: Set<string>;
+    totalAmount: number;
+    term: { AY: string; semester: string } | null;
+}
+
+const groupFineItemsByParent = (
+    items: NonNullable<ProofOfPayment["metadata"]["items"]>,
+    fallbackTerm: { AY: string; semester: string } | null
+): FineApprovalGroup[] => {
+    const groups = new Map<string, FineApprovalGroup>();
+    for (const item of items) {
+        if (item.paymentType !== "fines" || !item.parentFineId) continue;
+        const existing = groups.get(item.parentFineId) ?? {
+            parentFineId: item.parentFineId,
+            fineItemIds: [],
+            historyIds: new Set<string>(),
+            totalAmount: 0,
+            term: resolveAuthoritativeTerm(item, fallbackTerm),
+        };
+        if (item.refId) existing.fineItemIds.push(item.refId);
+        if (item.historyId) existing.historyIds.add(item.historyId);
+        existing.totalAmount += Number(item.amount) || 0;
+        groups.set(item.parentFineId, existing);
+    }
+    return Array.from(groups.values());
+};
 
 /**
  * Approves a pending proof-of-payment submission.
- *
- * @param payment   - The ProofOfPayment document to approve.
- * @param term      - The currently selected term (falls back to the active term
- *                    from Firestore if not provided).
- * @param orgId     - The organisation ID of the acting admin (used to build the
- *                    receipt code via the org's shortName).
- * @returns Receipt data on success, or undefined on failure.
  */
 export const approvePaymentService = async (
     payment: ProofOfPayment,
@@ -46,11 +68,8 @@ export const approvePaymentService = async (
     orgId?: string | null,
 ): Promise<{ success: boolean; receipt: ReceiptData } | undefined> => {
     assertOnline();
-    const proofTerm =
-        payment.academicYear && payment.semester
-            ? ({ AY: payment.academicYear, semester: payment.semester } as Term)
-            : null;
-    const resolvedTerm = proofTerm || term || await getActiveTerm();
+    const fallbackActiveTerm = await getActiveTerm();
+    const resolvedTerm = resolveAuthoritativeTerm(payment, term || fallbackActiveTerm);
     const verifier = await getCurrentUserData() as unknown as Member;
 
     const paymentOwner = await resolvePaymentOwner(payment.studentId, payment.userId);
@@ -58,7 +77,7 @@ export const approvePaymentService = async (
         throw new Error("Payment owner not found, cannot verify payment.");
     }
 
-    const resolvedOrgId = orgId || verifier.orgId;
+    const resolvedOrgId = orgId || payment.orgId || verifier.orgId;
     const org = await getOrgById(resolvedOrgId!);
     if (!org) {
         throw new Error("Organisation not found.");
@@ -68,38 +87,83 @@ export const approvePaymentService = async (
     await verifyPaymentProof(payment, verifier, receipt);
 
     if (!payment.metadata.items?.length) {
+        invalidatePaymentAndClearanceCaches({
+            orgId: resolvedOrgId,
+            userId: paymentOwner.id,
+        });
         return undefined;
     }
 
     const items = payment.metadata.items;
-    let parentFine = "";
-    let fineItemIds: string[] = [];
-    let totalFine = 0;
+    const processedFeeIds: string[] = [];
+    const processedFineIds: string[] = [];
 
     for (const item of items) {
         if (item.paymentType === "fees") {
-            await verifyPaymentHistory(item.historyId!, verifier, "fees", item.refId, item.amount, null, undefined, resolvedTerm);
-            await updateFeeStats(`${resolvedTerm!.AY}-${resolvedTerm!.semester}-${verifier.orgId}`, 0, item.amount);
+            const itemTerm = resolveAuthoritativeTerm(item, resolvedTerm);
+            const feeHistories = item.historyId
+                ? [item.historyId]
+                : (await getPaymentHistoriesByProofId(item.refId, "fees", payment.id!)).map((h) => h.id);
+            if (feeHistories.length > 0) {
+                await verifyPaymentHistory(
+                    feeHistories[0],
+                    verifier,
+                    "fees",
+                    item.refId,
+                    item.amount,
+                    null,
+                    undefined,
+                    itemTerm,
+                    feeHistories.slice(1)
+                );
+            }
+            if (itemTerm) {
+                await updateFeeStats(`${itemTerm.AY}-${itemTerm.semester}-${resolvedOrgId}`, 0, item.amount);
+            }
+            processedFeeIds.push(item.refId);
         }
-        if (item.paymentType === "fines") {
-            parentFine = item.parentFineId;
-            fineItemIds.push(item.refId);
-            totalFine += item.amount;
+        if (item.paymentType === "fines" && item.parentFineId && item.refId) {
             await markFineItemsAsPaid(item.parentFineId, item.refId);
         }
     }
 
-    if (parentFine !== "") {
-        const paymentHistory = await getPendingPaymentHistory(parentFine, "fines", payment.id!);
-        await verifyPaymentHistory(paymentHistory!.id, verifier, "fines", parentFine, totalFine, null, fineItemIds, resolvedTerm);
-        await updateFineStats(`${resolvedTerm!.AY}-${resolvedTerm!.semester}-${verifier.orgId}`, 0, totalFine);
+    const fineGroups = groupFineItemsByParent(items, resolvedTerm);
+    for (const group of fineGroups) {
+        // Fetch ALL paymentHistory docs linked to this proof so multi-item fine
+        // proofs never leave secondary history records stuck in "pending".
+        const matchingHistories = await getPaymentHistoriesByProofId(
+            group.parentFineId,
+            "fines",
+            payment.id!
+        );
+        for (const hist of matchingHistories) {
+            if (hist.id) group.historyIds.add(hist.id);
+        }
+        const allHistoryIds = Array.from(group.historyIds);
+        await verifyPaymentHistory(
+            allHistoryIds[0] ?? "",
+            verifier,
+            "fines",
+            group.parentFineId,
+            group.totalAmount,
+            null,
+            group.fineItemIds,
+            group.term || resolvedTerm,
+            allHistoryIds.slice(1)
+        );
+        const statTerm = group.term || resolvedTerm;
+        if (statTerm && group.totalAmount > 0) {
+            await updateFineStats(`${statTerm.AY}-${statTerm.semester}-${resolvedOrgId}`, 0, group.totalAmount);
+        }
+        processedFineIds.push(group.parentFineId);
     }
 
-    await recalculateClearanceStatus(paymentOwner.id!, resolvedTerm);
-
-    // Invalidate proof-of-payment caches for the owner
-    cacheService.invalidate(CACHE_KEYS.proofOfPaymentByUser(paymentOwner.id!, payment.orgId));
-    cacheService.invalidateByPrefix(`payments:proof:verified:user:${paymentOwner.id!}`);
+    invalidatePaymentAndClearanceCaches({
+        orgId: resolvedOrgId,
+        userId: paymentOwner.id,
+        feeIds: processedFeeIds,
+        fineIds: processedFineIds,
+    });
 
     const newReceiptData: ReceiptData = {
         receiptId: receipt,
@@ -119,24 +183,16 @@ export const approvePaymentService = async (
     return { success: true, receipt: newReceiptData };
 };
 
-
 /**
  * Rejects a pending proof-of-payment submission.
- *
- * @param payment   - The ProofOfPayment document to reject.
- * @param reason    - Human-readable rejection reason surfaced to the student.
- * @param term      - The currently selected term (falls back to the active term).
  */
 export const rejectPaymentService = async (
     payment: ProofOfPayment,
     reason: string,
     term?: Term | null,
 ): Promise<{ success: boolean; message: string } | undefined> => {
-    const proofTerm =
-        payment.academicYear && payment.semester
-            ? ({ AY: payment.academicYear, semester: payment.semester } as Term)
-            : null;
-    const resolvedTerm = proofTerm || term || await getActiveTerm();
+    const fallbackActiveTerm = await getActiveTerm();
+    const resolvedTerm = resolveAuthoritativeTerm(payment, term || fallbackActiveTerm);
     const verifier = await getCurrentUserData() as unknown as Member;
 
     const paymentOwner = await resolvePaymentOwner(payment.studentId, payment.userId);
@@ -144,60 +200,90 @@ export const rejectPaymentService = async (
         throw new Error("Payment owner not found, cannot reject payment.");
     }
 
+    const resolvedOrgId = payment.orgId || verifier.orgId;
     await rejectPaymentProof(payment, verifier, reason);
 
     if (!payment.metadata.items?.length) {
+        invalidatePaymentAndClearanceCaches({
+            orgId: resolvedOrgId,
+            userId: paymentOwner.id,
+        });
         return undefined;
     }
 
     const items = payment.metadata.items;
-    let parentFine = "";
-    let fineItemIds: string[] = [];
+    const processedFeeIds: string[] = [];
+    const processedFineIds: string[] = [];
 
     for (const item of items) {
         if (item.paymentType === "fees") {
-            await rejectPaymentHistory(item.historyId!, verifier, "fees", item.refId, [], reason, resolvedTerm);
+            const itemTerm = resolveAuthoritativeTerm(item, resolvedTerm);
+            const feeHistories = item.historyId
+                ? [item.historyId]
+                : (await getPaymentHistoriesByProofId(item.refId, "fees", payment.id!)).map((h) => h.id);
+            if (feeHistories.length > 0) {
+                await rejectPaymentHistory(
+                    feeHistories[0],
+                    verifier,
+                    "fees",
+                    item.refId,
+                    [],
+                    reason,
+                    itemTerm,
+                    feeHistories.slice(1)
+                );
+            }
             await recalculateFees(item.refId, 0);
-        }
-        if (item.paymentType === "fines") {
-            parentFine = item.parentFineId;
-            fineItemIds.push(item.refId);
+            processedFeeIds.push(item.refId);
         }
     }
 
-    if (parentFine !== "") {
-        const paymentHistory = await getPendingPaymentHistory(parentFine, "fines", payment.id!);
-        await rejectPaymentHistory(paymentHistory!.id, verifier, "fines", parentFine, fineItemIds, reason, resolvedTerm);
-        await markFineItemsAsNotPending(parentFine, fineItemIds);
-        await recalculateFines(parentFine, 0);
+    const fineGroups = groupFineItemsByParent(items, resolvedTerm);
+    for (const group of fineGroups) {
+        const matchingHistories = await getPaymentHistoriesByProofId(
+            group.parentFineId,
+            "fines",
+            payment.id!
+        );
+        for (const hist of matchingHistories) {
+            if (hist.id) group.historyIds.add(hist.id);
+        }
+        const allHistoryIds = Array.from(group.historyIds);
+        await rejectPaymentHistory(
+            allHistoryIds[0] ?? "",
+            verifier,
+            "fines",
+            group.parentFineId,
+            group.fineItemIds,
+            reason,
+            group.term || resolvedTerm,
+            allHistoryIds.slice(1)
+        );
+        await markFineItemsAsNotPending(group.parentFineId, group.fineItemIds);
+        await recalculateFines(group.parentFineId, 0);
+        processedFineIds.push(group.parentFineId);
     }
 
-    await recalculateClearanceStatus(paymentOwner.id!, resolvedTerm);
-
-    // Invalidate proof-of-payment cache for the owner
-    cacheService.invalidate(CACHE_KEYS.proofOfPaymentByUser(paymentOwner.id!, payment.orgId));
+    invalidatePaymentAndClearanceCaches({
+        orgId: resolvedOrgId,
+        userId: paymentOwner.id,
+        feeIds: processedFeeIds,
+        fineIds: processedFineIds,
+    });
 
     return { success: true, message: "Payment was rejected" };
 };
 
-
 /**
  * Waives a single fine item on behalf of a student.
- *
- * @param fines  - The parent StudentFines document.
- * @param item   - The specific FineItem to waive.
- * @param term   - The currently selected term (falls back to the active term).
  */
 export const waiveFinePaymentService = async (
     fines: StudentFines,
     item: FineItem,
     term?: Term | null,
 ): Promise<void> => {
-    const fineTerm =
-        fines.academicYear && fines.semester
-            ? ({ AY: fines.academicYear, semester: fines.semester } as Term)
-            : null;
-    const resolvedTerm = fineTerm || term || await getActiveTerm();
+    const fallbackActiveTerm = await getActiveTerm();
+    const resolvedTerm = resolveAuthoritativeTerm(fines, term || fallbackActiveTerm);
 
     const paymentOwner = await resolvePaymentOwner(fines.studentId, fines.userId);
     if (!paymentOwner) {
@@ -205,6 +291,7 @@ export const waiveFinePaymentService = async (
     }
 
     await markFineItemAsWaived(fines.id!, item, undefined, resolvedTerm);
-    await recalculateClearanceStatus(paymentOwner.id!, resolvedTerm);
-    await updateFineStats(`${resolvedTerm!.AY}-${resolvedTerm!.semester}-${fines.orgId}`, 0, 0, item.amount);
+    if (resolvedTerm) {
+        await updateFineStats(`${resolvedTerm.AY}-${resolvedTerm.semester}-${fines.orgId}`, 0, 0, item.amount);
+    }
 };

@@ -22,6 +22,7 @@ import { useTermPeriod } from "../../term/hooks/useTermPeriod"
 import { useAuth } from "@/hooks/useAuth"
 import { getOrgById, updateOrgPaymentAcceptance } from "@/firebase/organization"
 import { isAlreadySettledError, isOfflinePaymentError } from "@/firebase/payment/balanceGuard"
+import { getValidBlockingItems } from "@/firebase/payment/clearanceSyncUtils"
 
 export function usePaymentsPage() {
   const { user } = useAuth()
@@ -203,7 +204,7 @@ export function usePaymentsPage() {
 
   const selectedDues = useMemo(() => {
     if (!liveSelectedUnpaid?.blockingItems) return []
-    return Object.values(liveSelectedUnpaid.blockingItems).filter(
+    return getValidBlockingItems(liveSelectedUnpaid.blockingItems).filter(
       (value) =>
         value.status === "unpaid" &&
         value.balance > 0 &&
@@ -318,7 +319,7 @@ export function usePaymentsPage() {
 
   const toggleAllDues = useCallback(() => {
     if (!liveSelectedUnpaid?.blockingItems) return
-    const selectableIds = Object.values(liveSelectedUnpaid.blockingItems)
+    const selectableIds = getValidBlockingItems(liveSelectedUnpaid.blockingItems)
       .filter((value) => value.status === "unpaid" && value.balance > 0 && !value.pendingReview)
       .map((value) => value.referenceId)
     if (selectableIds.length === 0) return
